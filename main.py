@@ -8,6 +8,7 @@ not checked first.
 
 import hashlib
 import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -36,6 +37,30 @@ def check_png(path):
         raise ValueError(f"{path} does not start with the PNG signature")
 
 
+def check_dimensions(path, width=1024, height=1024):
+    """Raise unless the PNG's IHDR says it is exactly width x height.
+
+    Reads the first chunk after the signature: it must be IHDR, whose
+    13-byte payload starts with the width and height as big-endian
+    unsigned 32-bit integers.
+    """
+    with open(path, "rb") as handle:
+        handle.seek(8)
+        length_bytes = handle.read(4)
+        chunk_type = handle.read(4)
+        if len(length_bytes) != 4 or chunk_type != b"IHDR":
+            raise ValueError(f"{path} has no IHDR chunk where one belongs")
+        ihdr = handle.read(13)
+    if len(ihdr) != 13:
+        raise ValueError(f"{path} has a truncated IHDR chunk")
+    actual_width, actual_height = struct.unpack(">II", ihdr[:8])
+    if (actual_width, actual_height) != (width, height):
+        raise ValueError(
+            f"{path} is {actual_width}x{actual_height}, "
+            f"expected {width}x{height}"
+        )
+
+
 def publish():
     if not PICTURE.is_file():
         print(f"missing entry image: {PICTURE}", file=sys.stderr)
@@ -43,6 +68,7 @@ def publish():
 
     try:
         check_png(PICTURE)
+        check_dimensions(PICTURE)
     except (OSError, ValueError) as exc:
         print(f"entry image failed its check: {exc}", file=sys.stderr)
         return 1
@@ -59,7 +85,8 @@ def publish():
         )
         return 1
 
-    print(f"wrote {DEST} ({got})")
+    size = DEST.stat().st_size
+    print(f"wrote {DEST} ({size} bytes, sha256 {got})")
     return 0
 
 
