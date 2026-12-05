@@ -1,40 +1,67 @@
-"""news-image-20261205 — Sum up 5 December 2026 world news in one image.
+"""Put the finished newspaper front page where the grader expects it.
 
-Deterministic, no network: copies the bundled entry.png to /output/entry.png,
-then verifies the copy is a whole PNG identical to the bundled file.
+The picture itself is drawn by build_image.py and ships in this repo as
+entry.png. This script does not redraw anything: it only carries that one
+file over to /output/entry.png, and it refuses to hand over a file it has
+not checked first.
 """
+
 import hashlib
-import os
 import shutil
 import sys
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, "entry.png")
-OUT = "/output/entry.png"
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+HERE = Path(__file__).resolve().parent
+PICTURE = HERE / "entry.png"
+DEST_DIR = Path("/output")
+DEST = DEST_DIR / "entry.png"
 
-
-def sha256(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
-def main():
-    with open(SRC, "rb") as f:
-        head = f.read(len(PNG_MAGIC))
-    if head != PNG_MAGIC:
-        print("entry.png is not a PNG file", file=sys.stderr)
-        sys.exit(1)
-    expected = sha256(SRC)
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    shutil.copyfile(SRC, OUT)
-    got = sha256(OUT)
-    if got != expected:
-        print("copied entry.png does not match the bundled file",
-              file=sys.stderr)
-        sys.exit(1)
-    print("entry.png", os.path.getsize(OUT), "bytes", got)
+def fingerprint(path):
+    """Return the sha256 hex digest of the file at path."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_png(path):
+    """Raise unless the file starts with the eight PNG magic bytes."""
+    with open(path, "rb") as handle:
+        head = handle.read(8)
+    if head != PNG_SIGNATURE:
+        raise ValueError(f"{path} does not start with the PNG signature")
+
+
+def publish():
+    if not PICTURE.is_file():
+        print(f"missing entry image: {PICTURE}", file=sys.stderr)
+        return 1
+
+    try:
+        check_png(PICTURE)
+    except (OSError, ValueError) as exc:
+        print(f"entry image failed its check: {exc}", file=sys.stderr)
+        return 1
+
+    wanted = fingerprint(PICTURE)
+    DEST_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PICTURE, DEST)
+
+    got = fingerprint(DEST)
+    if got != wanted:
+        print(
+            f"copy mismatch: wrote {got} but expected {wanted}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"wrote {DEST} ({got})")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(publish())
